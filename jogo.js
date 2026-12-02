@@ -2,12 +2,12 @@
 (function () {
   "use strict";
 
-  var VERSAO = "2026-11-17a";
+  var VERSAO = "2026-12-02a";
   var PREF = "fechamento-teorias:v1:";
   var ULTIMO = "fechamento-teorias:ultimo";
   var MIN_DISS = 40, MIN_PARECER = 120;
-  var N_OBJ = 4, N_CASO = 2, N_PLANTAO = 8;
-  var FIM_JOGO = "2026-12-02T23:59:59-03:00"; /* o jogo fecha em 2 de dezembro */
+  var MIN_CURTA = 25, N_CURTAS = 3, N_LONGAS = 1;
+  var LIMITE_DEVOLUTIVA = "2026-12-04T04:00:00-03:00"; /* o jogo não fecha; devolutiva só até a madrugada da prova */
 
   var app = document.getElementById("app");
   var barra = document.getElementById("barra");
@@ -15,6 +15,31 @@
   var S = null;
   var porId = {};
   TEORIAS.forEach(function (t) { porId[t.id] = t; });
+  var BANCO = montaBanco();
+
+  /* ---------------- banco: tudo dissertativo ---------------- */
+  function montaBanco() {
+    var curtas = {}, longas = {}, itens = {};
+    TEORIAS.forEach(function (t) { curtas[t.id] = []; longas[t.id] = []; });
+    function poe(lista, x) { lista.push(x); itens[x.id] = x; }
+    Object.keys(OBJETIVAS).forEach(function (tid) {
+      if (!curtas[tid]) return;
+      OBJETIVAS[tid].forEach(function (o, k) {
+        var q = REESCRITAS[tid + k] || (o.q.trim() + " Explique com suas palavras.");
+        poe(curtas[tid], { id: "o:" + tid + ":" + k, q: q, g: ["Ideia central: " + o.ops[o.c], "Justificativa: " + o.exp] });
+      });
+    });
+    CASOS.forEach(function (c, ci) {
+      if (!curtas[c.t]) return;
+      var alt = porId[c.alt];
+      poe(curtas[c.t], { id: "c:" + ci, caso: c, q: (c.pergunta || "Qual teoria explica melhor este caso?") + " Justifique com um elemento do caso.",
+        g: ["Aponta a teoria: " + porId[c.t].nome + ".", "Usa um elemento concreto do caso como evidência.", "Diz por que " + (alt ? alt.nome : "a teoria rival") + " não basta.", "Ideia central: " + c.exp] });
+    });
+    Object.keys(CURTAS_NOVAS).forEach(function (tid) { if (curtas[tid]) CURTAS_NOVAS[tid].forEach(function (x, k) { poe(curtas[tid], { id: "n:" + tid + ":" + k, q: x.q, g: x.g }); }); });
+    Object.keys(DISSERTATIVAS).forEach(function (tid) { if (longas[tid]) DISSERTATIVAS[tid].forEach(function (x, k) { poe(longas[tid], { id: "d:" + tid + ":" + k, q: x.q, g: x.g }); }); });
+    Object.keys(LONGAS_NOVAS).forEach(function (tid) { if (longas[tid]) LONGAS_NOVAS[tid].forEach(function (x, k) { poe(longas[tid], { id: "l:" + tid + ":" + k, q: x.q, g: x.g }); }); });
+    return { curtas: curtas, longas: longas, itens: itens };
+  }
 
   /* ---------------- utilidades ---------------- */
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -57,15 +82,15 @@
   function ganha(x, el) { S.xp += x; if (x > 0) flutua("+" + x, el); }
 
 
-  /* ---------------- aviso: o jogo fecha em 2 de dezembro ---------------- */
+  /* ---------------- aviso: o jogo não fecha; devolutiva até 4h de 4/12 ---------------- */
   function avisoFim() {
-    var dias = Math.ceil((new Date(FIM_JOGO).getTime() - Date.now()) / 86400000);
-    var quando = dias > 1 ? "Faltam " + dias + " dias." : (dias === 1 ? "É amanhã." : (dias === 0 ? "É hoje." : ""));
-    var txt = dias < 0
-      ? "O jogo fechou em 2 de dezembro."
-      : "O jogo fecha em 2 de dezembro, dois dias antes da prova de " + esc(CONFIG.dataProva) + ". " + quando + " Termine as mesas e envie suas respostas antes dessa data.";
+    var antes = Date.now() < new Date(LIMITE_DEVOLUTIVA).getTime();
+    var txt = antes
+      ? "O jogo não fecha mais. A devolutiva do professor vale para as respostas enviadas até as 4h de 4 de dezembro, dia da prova."
+      : "O jogo segue aberto para estudo. Respostas enviadas depois das 4h de 4 de dezembro não recebem devolutiva do professor.";
     return '<div class="aviso" style="border-color:var(--verm,#b3261e);background:#fff3f1;margin:14px 0;font-size:17px"><b style="color:var(--verm,#b3261e)">Atenção:</b> ' + txt + '</div>';
   }
+  function rotuloTipo(t) { return t === "parecer" ? "Parecer" : (t === "curta" ? "Dissertativa curta" : (t === "entrada" ? "Pergunta de entrada" : "Dissertativa")); }
 
   /* ---------------- barra ---------------- */
   function desenhaBarra() {
@@ -77,7 +102,7 @@
     barra.innerHTML = '<div class="in"><span class="marca" data-ir="redacao">O Fechamento</span>' +
       '<span class="chip" title="Seu cargo na redação">' + esc(nv.n.nome) + ' · ' + S.xp + ' XP<span class="xpbar"><i style="width:' + pct + '%"></i></span></span>' +
       '<span class="chip" title="Mesas fechadas">Mesas ' + concluidas() + '/8</span>' +
-      '<span class="chip" title="Acertos seguidos">Sequência ' + S.seq + '</span>' +
+      '<span class="chip" title="Respostas entregues">Respostas ' + S.respostas.length + '</span>' +
       '<span class="esp"></span>' +
       '<button data-ir="respostas">Minhas respostas' + (pend ? ' (' + pend + ')' : '') + '</button>' +
       '<button data-ir="redacao">Redação</button></div>';
@@ -94,18 +119,18 @@
     app.innerHTML =
       '<header class="masthead"><div class="kicker">Teoria do Jornalismo · PUC-Campinas · Turma 0101</div>' +
       '<h1>O Fechamento</h1><div class="sub">o jogo das oito teorias do jornalismo</div></header>' +
-      '<div class="dateline"><span>Edição de revisão · 2026/2</span><span>Prova individual em ' + esc(CONFIG.dataProva) + '</span><span>Jogo fecha em 2 de dezembro</span></div>' + avisoFim() +
+      '<div class="dateline"><span>Edição de revisão · 2026/2</span><span>Prova individual em ' + esc(CONFIG.dataProva) + '</span><span>Devolutiva até 4h de 4/12</span></div>' + avisoFim() +
       '<div class="cols"><div class="c-intro">' +
       '<div class="selo">Edição extra</div>' +
       '<div class="manchete">Oito teorias, uma redação: você fecha a edição?</div>' +
-      '<p class="linhafina">Você entra na redação como foca. Em cada mesa, uma teoria: leia a pauta, responda, aplique a casos reais do noticiário e escreva. Quando fechar as oito mesas, encara o Fechamento: um parecer no formato da prova.</p>' +
+      '<p class="linhafina">Você entra na redação como foca. Cada rodada sorteia as teorias, e você não sabe qual vem: três respostas curtas e uma longa, todas escritas, como na prova. Quando fechar as oito mesas, encara o Fechamento: um parecer no formato da prova.</p>' +
       '</div><div class="c-resto">' +
       '<p class="linhafina" style="font-size:18px"><b>Sem eleição nem política:</b> os casos são da cidade, da saúde, da educação, do trânsito, da polícia, da tecnologia e da cultura.</p>' +
       '<div class="aviso"><b>Não vale nota.</b> Treina para a prova de ' + esc(CONFIG.dataProva) + ': diante de um caso, escolher duas teorias concorrentes, explicar cada uma com evidência e dizer qual explica melhor. O banco de teorias vem impresso na prova.</div>' +
       '<h2 class="secao">Como funciona</h2><ul class="lista">' +
-      '<li><b>Jogue quantas vezes quiser:</b> cada rodada sorteia outras questões. O Plantão mistura casos de todas as teorias, reais (jornais de novembro) e criados para o treino.</li>' +
+      '<li><b>Jogue quantas vezes quiser:</b> cada rodada sorteia as teorias e as questões, com mais chance para as teorias que você ainda não fechou. Há casos reais (jornais de novembro) e situações criadas para o treino.</li>' +
       '<li><b>Seu progresso</b> fica salvo neste navegador.</li>' +
-      '<li><b>Ao entregar</b> uma dissertativa ou um parecer, ' + (CONFIG.envio.acao ? 'o texto vai direto para o professor, com seu e-mail, a mesa e seus pontos. Nada disso vale nota.' : 'mande o texto ao professor pela tela "Minhas respostas".') + ' ' + esc(fraseCorrecao()) + '</li></ul>' +
+      '<li><b>Ao entregar</b> uma resposta ou um parecer, ' + (CONFIG.envio.acao ? 'o texto vai direto para o professor, com seu e-mail, a mesa e seus pontos. Nada disso vale nota.' : 'mande o texto ao professor pela tela "Minhas respostas".') + ' ' + esc(fraseCorrecao()) + '</li></ul>' +
       '</div><div class="c-entrada"><div class="box"><div class="tipo" style="--c:var(--vermelho)">Crachá de entrada</div>' +
       '<label class="l" for="email">Seu e-mail (obrigatório)</label>' +
       '<input class="campo" id="email" type="email" autocomplete="email" placeholder="seu.nome@puccampinas.edu.br" value="' + esc(ult) + '">' +
@@ -130,70 +155,66 @@
   }
 
 
-  /* ---------------- pergunta de entrada (sorteada no login) ---------------- */
+  /* ---------------- pergunta de entrada (sorteada no login, dissertativa curta) ---------------- */
   function telaEntrada() {
     if (typeof ENTRADA === "undefined" || !ENTRADA.length) { telaRedacao(); return; }
     S.entrada = S.entrada || { total: 0 };
-    /* o banco nunca diminui: todo item continua no sorteio a cada login; só não repete o último */
     var pool = ENTRADA.filter(function (e) { return e.id !== S.entrada.ultima; });
     if (!pool.length) pool = ENTRADA.slice();
     var item = sorteia(pool, 1)[0];
-    var q = sorteia(item.v, 1)[0];
+    var vi = Math.floor(Math.random() * item.v.length), v = item.v[vi];
+    var q = REESCRITAS["e:" + item.id + vi] || (v.q.trim() + " Explique com suas palavras.");
+    var guia = ["Ideia central: " + v.ops[v.c], "Justificativa: " + v.exp];
     S.entrada.ultima = item.id; salvar();
-    var ordem = embaralha(idx(q.ops.length));
     desenhaBarra(); topo();
     app.innerHTML = '<div class="dateline" style="margin-top:18px"><span>' + esc(S.email) + '</span><span>Pergunta de entrada</span><span>Sorteada a cada login</span></div>' + avisoFim() +
-      '<div class="cartao" style="--c:var(--ouro)"><div class="tipo">Pergunta de entrada · vale 10 XP</div><div class="enun">' + esc(q.q) + '</div><div class="ops">' +
-      ordem.map(function (o, i) { return '<button class="op" data-o="' + o + '"><span class="letra">' + "ABCD"[i] + '</span><span>' + esc(q.ops[o]) + '</span></button>'; }).join("") +
-      '</div><div id="fb"></div></div><div class="acoes"><button class="btn sec" id="pular">Ir direto para a redação</button></div>';
+      '<div class="cartao" style="--c:var(--ouro)"><div class="tipo">Pergunta de entrada · dissertativa curta · vale 10 XP</div><div class="enun">' + esc(q) + '</div>' +
+      '<textarea id="txt" placeholder="Escreva aqui. Pelo menos ' + MIN_CURTA + ' palavras."></textarea><div class="contador" id="cont"></div>' +
+      '<div class="acoes"><button class="btn verm" id="entregar" disabled>Entregar resposta</button></div></div>' +
+      '<div class="acoes"><button class="btn sec" id="pular">Ir direto para a redação</button></div>';
     document.getElementById("pular").onclick = telaRedacao;
-    var bts = app.querySelectorAll(".op");
-    bts.forEach(function (b) {
-      b.onclick = function () {
-        var certo = b.dataset.o === String(q.c);
-        bts.forEach(function (x) { x.disabled = true; if (x.dataset.o === String(q.c)) x.classList.add("certa"); });
-        if (!certo) b.classList.add("errada");
-        if (certo) { S.acertos++; ganha(10, b); } else { S.erros++; }
-        S.entrada.total++; salvar(); desenhaBarra();
-        document.getElementById("fb").innerHTML = '<div class="feedback ' + (certo ? 'ok' : 'no') + '"><b class="v">' + (certo ? 'Certo!' : 'Não foi dessa vez.') + '</b>' + esc(q.exp) + '</div>' +
-          '<div class="acoes"><button class="btn" id="seguir">Entrar na redação</button></div>';
-        document.getElementById("pular").style.display = "none";
-        var sg = document.getElementById("seguir"); sg.focus(); sg.onclick = telaRedacao;
-      };
-    });
+    var ta = document.getElementById("txt"), cont = document.getElementById("cont"), bt = document.getElementById("entregar");
+    function atualiza() { var n = palavras(ta.value); cont.textContent = n + " palavra(s)" + (n < MIN_CURTA ? " · faltam " + (MIN_CURTA - n) + " para entregar" : " · pronto para entregar"); cont.className = "contador" + (n >= MIN_CURTA ? " ok" : ""); bt.disabled = n < MIN_CURTA; }
+    ta.addEventListener("input", atualiza); atualiza();
+    bt.onclick = function () {
+      var reg = { id: Date.now().toString(36), tipo: "entrada", sala: item.tema && porId[item.tema] ? item.tema : "espelho", pergunta: q, texto: ta.value.trim(), data: agora(), enviada: false };
+      S.respostas.push(reg); S.entrada.total++;
+      ganha(10, bt); enviaForm(reg); salvar(); desenhaBarra();
+      autoavaliacao(guia, reg, telaRedacao, false, porId[reg.sala]);
+    };
   }
 
   /* ---------------- redação ---------------- */
   function telaRedacao() {
+    if (S.rodada && S.rodada.modo !== "mista") { S.rodada = null; salvar(); }
     desenhaBarra(); topo();
     var c = concluidas();
-    var html = '<div class="dateline" style="margin-top:18px"><span>' + esc(S.email) + '</span><span>' + c + ' de 8 mesas fechadas</span><span>' + S.acertos + ' acertos · melhor sequência ' + S.melhorSeq + '</span></div>';
+    var html = '<div class="dateline" style="margin-top:18px"><span>' + esc(S.email) + '</span><span>' + c + ' de 8 mesas fechadas</span><span>' + S.respostas.length + ' resposta(s) entregue(s)</span></div>';
     html += avisoFim();
     if (S.rodada) {
       var r = S.rodada;
-      var nomeR = r.modo === "sala" ? porId[r.sala].nome : (r.modo === "plantao" ? "Plantão" : "Fechamento");
-      html += '<div class="aviso" style="border-color:var(--ouro);background:#fff9ec;margin-bottom:16px"><b style="color:var(--tinta)">Rodada em andamento:</b> ' + esc(nomeR) + ', questão ' + (r.i + 1) + ' de ' + r.itens.length + '. <button class="btn" style="margin-left:8px;padding:6px 14px;font-size:14px" id="continuar">Continuar de onde parei</button></div>';
+      html += '<div class="aviso" style="border-color:var(--ouro);background:#fff9ec;margin-bottom:16px"><b style="color:var(--tinta)">Rodada em andamento:</b> questão ' + (r.i + 1) + ' de ' + r.itens.length + '. <button class="btn" style="margin-left:8px;padding:6px 14px;font-size:14px" id="continuar">Continuar de onde parei</button></div>';
     }
     html += '<div class="manchete" style="font-size:clamp(28px,4vw,40px)">A redação</div><div class="progresso"><i style="width:' + (c / 8 * 100) + '%"></i></div>' +
-      '<p class="mini">Escolha uma mesa. Cada mesa é uma teoria; feche as oito para abrir o Fechamento.</p><div class="grade">';
+      '<p class="linhafina" style="font-size:18px">Cada rodada sorteia as teorias: três respostas curtas (pelo menos ' + MIN_CURTA + ' palavras) e uma longa (pelo menos ' + MIN_DISS + '). Você só descobre a teoria da questão depois de entregar. Uma mesa fecha quando você entrega duas respostas daquela teoria; feche as oito para abrir o Fechamento.</p>' +
+      '<div class="acoes"><button class="btn verm" id="nova" style="font-size:18px;padding:12px 22px">Nova rodada: teorias sorteadas</button></div>' +
+      '<h2 class="secao">As oito mesas</h2><p class="mini">Clique numa mesa para estudar a pauta da teoria.</p><div class="grade">';
     TEORIAS.forEach(function (t) {
-      var s = S.salas[t.id];
-      var st = !s ? "Nova pauta" : (s.concluida ? "Melhor rodada: " + s.melhor + "%" : "Em andamento");
-      html += '<button class="mesa" style="--c:' + t.cor + '" data-sala="' + t.id + '"><span class="simb">' + t.simbolo + '</span><div class="num">Mesa ' + t.n + '</div><div class="nome">' + esc(t.nome) + '</div><div class="st">' + st + (s && s.rodadas ? " · " + s.rodadas + " rodada(s)" : "") + '</div>' + (s && s.concluida ? '<span class="carimbo">FECHADA</span>' : '') + '</button>';
+      var s = S.salas[t.id], ent = s && s.entregues ? s.entregues : 0;
+      var st = s && s.concluida ? "Fechada" : (ent ? ent + " de 2 respostas" : "Nova pauta");
+      html += '<button class="mesa" style="--c:' + t.cor + '" data-sala="' + t.id + '"><span class="simb">' + t.simbolo + '</span><div class="num">Mesa ' + t.n + '</div><div class="nome">' + esc(t.nome) + '</div><div class="st">' + st + '</div>' + (s && s.concluida ? '<span class="carimbo">FECHADA</span>' : '') + '</button>';
     });
     var aberto = c >= 8;
-    html += '<button class="mesa especial" data-especial="plantao"><span class="simb">☎</span><div class="num">Plantão</div><div class="nome">Qual teoria explica?</div><div class="st">' + N_PLANTAO + ' casos misturados, reais e simulados · melhor: ' + (S.plantao.melhor || 0) + '/' + N_PLANTAO + '</div></button>';
-    html += '<button class="mesa especial' + (aberto ? '' : ' trancada') + '" data-especial="fechamento"><span class="simb">' + (aberto ? '✎' : '🔒') + '</span><div class="num">Fechamento</div><div class="nome">O parecer da prova</div><div class="st">' + (aberto ? 'Aberto · pareceres entregues: ' + S.pareceres : 'Abre com as 8 mesas fechadas (' + c + '/8)') + '</div></button>';
+    html += '<button class="mesa especial' + (aberto ? '' : ' trancada') + '" data-especial="fechamento"><span class="simb">' + (aberto ? '✎' : '🔒') + '</span><div class="num">Fechamento</div><div class="nome">O parecer da prova</div><div class="st">' + (aberto ? 'Aberto · pareceres entregues: ' + S.pareceres : 'Abre com as oito mesas fechadas') + '</div></button>';
     html += '</div><h2 class="secao">Crachás</h2><div>';
     TEORIAS.forEach(function (t) { var ok = S.salas[t.id] && S.salas[t.id].concluida; html += '<span class="cracha' + (ok ? '' : ' off') + '" style="--c:' + t.cor + '">' + t.simbolo + ' ' + esc(t.curto) + '</span>'; });
-    html += '<span class="cracha' + (S.plantao.melhor >= N_PLANTAO ? '' : ' off') + '" style="--c:var(--ouro)">☎ Plantão perfeito</span>';
-    html += '<span class="cracha' + (S.pareceres ? '' : ' off') + '" style="--c:var(--vermelho)">✎ Edição fechada</span>';
-    html += '<span class="cracha' + (S.melhorSeq >= 10 ? '' : ' off') + '" style="--c:var(--verde)">⚡ 10 seguidas</span></div>';
+    html += '<span class="cracha' + (S.respostas.length >= 20 ? '' : ' off') + '" style="--c:var(--ouro)">✍ 20 respostas</span>';
+    html += '<span class="cracha' + (S.pareceres ? '' : ' off') + '" style="--c:var(--vermelho)">✎ Edição fechada</span></div>';
     html += '<div class="acoes"><button class="btn sec" id="trocar">Trocar de e-mail</button><button class="btn sec" id="resp">Minhas respostas e envio</button></div>';
     html += '<div class="rodape">Prepara para a prova de ' + esc(CONFIG.dataProva) + '. Progresso salvo neste navegador.</div>';
     app.innerHTML = html;
     app.querySelectorAll("[data-sala]").forEach(function (b) { b.onclick = function () { telaPauta(b.dataset.sala); }; });
-    app.querySelector('[data-especial="plantao"]').onclick = function () { confirmaTroca(novaPlantao); };
+    document.getElementById("nova").onclick = function () { confirmaTroca(novaMista); };
     app.querySelector('[data-especial="fechamento"]').onclick = function () { if (aberto) telaFechamentoEscolha(); else toast("Feche as oito mesas para abrir o Fechamento."); };
     document.getElementById("trocar").onclick = function () { telaCapa(); };
     document.getElementById("resp").onclick = telaRespostas;
@@ -205,11 +226,11 @@
     else fn();
   }
 
-  /* ---------------- pauta da teoria ---------------- */
+  /* ---------------- pauta da teoria (para estudar) ---------------- */
   function telaPauta(id) {
     var t = porId[id]; desenhaBarra(); topo();
-    var emAnd = S.rodada && S.rodada.modo === "sala" && S.rodada.sala === id;
-    app.innerHTML = '<div class="dateline" style="margin-top:18px"><span>Mesa ' + t.n + '</span><span>Pauta do dia</span><span>' + (S.salas[id] ? S.salas[id].rodadas + " rodada(s) jogada(s)" : "Primeira vez") + '</span></div>' +
+    var s = S.salas[id], ent = s && s.entregues ? s.entregues : 0;
+    app.innerHTML = '<div class="dateline" style="margin-top:18px"><span>Mesa ' + t.n + '</span><span>Pauta para estudar</span><span>' + (s && s.concluida ? "Mesa fechada" : ent + " de 2 respostas") + '</span></div>' +
       '<div class="pauta" style="--c:' + t.cor + '"><div class="tipo" style="--c:' + t.cor + '">' + t.simbolo + ' ' + esc(t.nome) + '</div>' +
       '<div class="frase">' + esc(t.frase) + '</div><dl class="ficha">' +
       '<dt>Pergunta-chave</dt><dd>' + esc(t.pergunta) + '</dd>' +
@@ -220,52 +241,49 @@
       '<dt>Rival principal</dt><dd>' + esc(t.rival) + '</dd>' +
       '<dt>Armadilha da prova</dt><dd><b>' + esc(t.armadilha) + '</b></dd></dl>' +
       '<div class="arquivo"><div class="tipo" style="--c:var(--cinza)">Do arquivo (Traquina, org., 1999)</div><q>' + esc(t.arquivo.txt) + '</q><div class="ref">' + esc(t.arquivo.ref) + '. ' + esc(t.arquivo.nota) + '</div></div></div>' +
-      '<div class="acoes">' + (emAnd ? '<button class="btn" id="cont">Continuar a rodada</button>' : '') +
-      '<button class="btn' + (emAnd ? ' sec' : ' verm') + '" id="comecar">' + (emAnd ? 'Começar outra rodada' : 'Começar a rodada') + '</button>' +
-      '<button class="btn sec" id="volta">Voltar à redação</button></div>' +
-      '<p class="mini">A rodada tem ' + N_OBJ + ' questões objetivas, ' + N_CASO + ' casos para aplicar e 1 resposta dissertativa. Releia a pauta quando quiser: ela também aparece no fim da rodada.</p>';
-    document.getElementById("comecar").onclick = function () { if (emAnd) confirmaTroca(function () { novaSala(id); }); else confirmaTroca(function () { novaSala(id); }); };
+      '<div class="acoes"><button class="btn verm" id="nova">Nova rodada: teorias sorteadas</button><button class="btn sec" id="volta">Voltar à redação</button></div>' +
+      '<p class="mini">As teorias entram por sorteio nas rodadas; esta pauta é para estudar. A mesa fecha quando você entrega duas respostas desta teoria.</p>';
+    document.getElementById("nova").onclick = function () { confirmaTroca(novaMista); };
     document.getElementById("volta").onclick = telaRedacao;
-    var c = document.getElementById("cont"); if (c) c.onclick = mostraItem;
   }
 
-  /* ---------------- montagem das rodadas ---------------- */
-  function itemCaso(ci) {
-    var c = CASOS[ci];
-    var outras = TEORIAS.map(function (t) { return t.id; }).filter(function (x) { return x !== c.t && x !== c.alt; });
-    var ops = embaralha([c.t, c.alt].concat(sorteia(outras, 2)));
-    return { tipo: "caso", ci: ci, ops: ops };
+  /* ---------------- montagem da rodada mista ---------------- */
+  function sorteiaTeorias(n) {
+    var pool = TEORIAS.map(function (t) { var s = S.salas[t.id]; return { id: t.id, w: (s && s.concluida) ? 1 : 3 }; });
+    var out = [];
+    while (out.length < n && pool.length) {
+      var tot = pool.reduce(function (a, x) { return a + x.w; }, 0), r = Math.random() * tot, i = 0;
+      while (i < pool.length - 1 && r >= pool[i].w) { r -= pool[i].w; i++; }
+      out.push(pool[i].id); pool.splice(i, 1);
+    }
+    return out;
   }
-  function novaSala(id) {
-    var obj = OBJETIVAS[id];
-    var itens = sorteia(idx(obj.length), Math.min(N_OBJ, obj.length)).map(function (k) { return { tipo: "obj", sala: id, k: k, ordem: embaralha(idx(obj[k].ops.length)) }; });
-    var casos = CASOS.map(function (c, i) { return c.t === id ? i : -1; }).filter(function (i) { return i >= 0; });
-    var reais = casos.filter(function (i) { return CASOS[i].fonte; }), simul = casos.filter(function (i) { return !CASOS[i].fonte; });
-    var esc2 = [];
-    if (reais.length) esc2.push(sorteia(reais, 1)[0]);
-    esc2 = esc2.concat(sorteia(simul.concat(reais).filter(function (i) { return esc2.indexOf(i) < 0; }), N_CASO - esc2.length));
-    esc2.forEach(function (ci) { itens.push(itemCaso(ci)); });
-    var d = Math.floor(Math.random() * DISSERTATIVAS[id].length);
-    itens.push({ tipo: "diss", sala: id, d: d });
-    S.rodada = { modo: "sala", sala: id, itens: itens, i: 0, res: [], inicio: agora() };
-    salvar(); mostraItem();
+  function escolheItem(lista) {
+    S.vistas = S.vistas || {};
+    var novos = lista.filter(function (x) { return !S.vistas[x.id]; });
+    var x = sorteia(novos.length ? novos : lista, 1)[0];
+    S.vistas[x.id] = 1; return x;
   }
-  function novaPlantao() {
-    var itens = sorteia(idx(CASOS.length), N_PLANTAO).map(itemCaso);
-    S.rodada = { modo: "plantao", itens: itens, i: 0, res: [], inicio: agora() };
+  function novaMista() {
+    var ts = sorteiaTeorias(N_CURTAS + N_LONGAS);
+    var itens = ts.map(function (tid, i) {
+      var longa = i >= N_CURTAS;
+      var x = escolheItem(longa ? BANCO.longas[tid] : BANCO.curtas[tid]);
+      return { tipo: longa ? "longa" : "curta", sala: tid, id: x.id };
+    });
+    S.rodada = { modo: "mista", itens: itens, i: 0, res: [], fechou: [], inicio: agora() };
     salvar(); mostraItem();
   }
 
   /* ---------------- exibição de um item ---------------- */
   function pontinhos(r) {
     return '<div class="pontos">' + r.itens.map(function (it, i) {
-      var cl = i < r.res.length ? (r.res[i] === true ? "ok" : (r.res[i] === false ? "no" : "ok")) : (i === r.i ? "at" : "");
+      var cl = i < r.res.length ? (r.res[i] ? "ok" : "no") : (i === r.i ? "at" : "");
       return '<span class="' + cl + '"></span>';
     }).join("") + '</div>';
   }
   function cabecalhoItem(r) {
-    var nome = r.modo === "sala" ? porId[r.sala].nome : "Plantão: qual teoria explica?";
-    return '<div class="topo-rodada"><div><div class="tipo" style="--c:' + (r.modo === "sala" ? porId[r.sala].cor : "var(--ouro)") + '">' + esc(nome) + '</div><div class="mini">Questão ' + (r.i + 1) + ' de ' + r.itens.length + '</div></div>' + pontinhos(r) + '</div>';
+    return '<div class="topo-rodada"><div><div class="tipo" style="--c:var(--vermelho)">Rodada mista · teoria sorteada</div><div class="mini">Questão ' + (r.i + 1) + ' de ' + r.itens.length + '</div></div>' + pontinhos(r) + '</div>';
   }
   function recorte(c) {
     return '<div class="recorte"><span class="fonte' + (c.fonte ? ' real' : '') + '">' + (c.fonte ? 'Caso real · ' + esc(c.fonte) : 'Situação hipotética, criada para o treino') + '</span>' + esc(c.txt) + '</div>';
@@ -273,89 +291,60 @@
 
   function mostraItem() {
     var r = S.rodada; if (!r) { telaRedacao(); return; }
+    if (r.modo !== "mista") { S.rodada = null; salvar(); telaRedacao(); return; }
     if (r.i >= r.itens.length) { fimRodada(); return; }
+    var it = r.itens[r.i], x = BANCO.itens[it.id];
+    if (!x) { r.res.push(false); r.i++; salvar(); mostraItem(); return; }
     desenhaBarra(); topo();
-    var it = r.itens[r.i];
-    var html = cabecalhoItem(r) + '<div class="cartao" style="--c:' + (r.modo === "sala" ? porId[r.sala].cor : "var(--ouro)") + '">';
-    if (it.tipo === "obj") {
-      var q = OBJETIVAS[it.sala][it.k];
-      html += '<div class="tipo">Múltipla escolha</div><div class="enun">' + esc(q.q) + '</div><div class="ops">' +
-        it.ordem.map(function (o, i) { return '<button class="op" data-o="' + o + '"><span class="letra">' + "ABCD"[i] + '</span><span>' + esc(q.ops[o]) + '</span></button>'; }).join("") + '</div><div id="fb"></div>';
-    } else if (it.tipo === "caso") {
-      var c = CASOS[it.ci];
-      html += '<div class="tipo">Aplique: qual teoria explica?</div>' + recorte(c) +
-        '<div class="enun" style="font-size:19px">' + esc(c.pergunta || "Qual teoria explica melhor este caso?") + '</div><div class="ops">' +
-        it.ops.map(function (tid, i) { var t = porId[tid]; return '<button class="op" data-o="' + tid + '"><span class="letra">' + "ABCD"[i] + '</span><span><b>' + esc(t.nome) + '</b><br><span class="mini">' + esc(t.frase) + '</span></span></button>'; }).join("") + '</div><div id="fb"></div>';
-    } else if (it.tipo === "diss") {
-      var dq = DISSERTATIVAS[it.sala][it.d];
-      html += '<div class="tipo">Dissertativa · correção do professor, com apoio de IA</div><div class="enun">' + esc(dq.q) + '</div>' +
-        '<textarea id="txt" placeholder="Escreva aqui. Pelo menos ' + MIN_DISS + ' palavras."></textarea><div class="contador" id="cont"></div>' +
-        '<div class="acoes"><button class="btn verm" id="entregar" disabled>Entregar resposta</button><button class="btn sec" id="pular">Pular esta (sem pontos)</button></div>' +
-        '<p class="mini">O texto fica salvo enquanto você escreve, mesmo se fechar o navegador.</p>';
-    }
-    html += '</div><div class="acoes"><button class="btn sec" id="sair">Sair e continuar depois</button></div>';
-    app.innerHTML = html;
+    var min = it.tipo === "longa" ? MIN_DISS : MIN_CURTA;
+    app.innerHTML = cabecalhoItem(r) + '<div class="cartao" style="--c:var(--vermelho)"><div class="tipo">' + (it.tipo === "longa" ? 'Dissertativa longa' : 'Dissertativa curta') + ' · correção do professor, com apoio de IA</div>' +
+      (x.caso ? recorte(x.caso) : '') + '<div class="enun">' + esc(x.q) + '</div>' +
+      '<textarea id="txt" placeholder="Escreva aqui. Pelo menos ' + min + ' palavras."></textarea><div class="contador" id="cont"></div>' +
+      '<div class="acoes"><button class="btn verm" id="entregar" disabled>Entregar resposta</button><button class="btn sec" id="pular">Pular esta (sem pontos)</button></div>' +
+      '<p class="mini">O texto fica salvo enquanto você escreve, mesmo se fechar o navegador.</p></div>' +
+      '<div class="acoes"><button class="btn sec" id="sair">Sair e continuar depois</button></div>';
     document.getElementById("sair").onclick = function () { salvar(); telaRedacao(); };
-    if (it.tipo === "diss") ligaDissertativa(it); else ligaEscolha(it);
-  }
-
-  function ligaEscolha(it) {
-    var bts = app.querySelectorAll(".op");
-    bts.forEach(function (b) {
-      b.onclick = function () {
-        var r = S.rodada, certo, exp, certaVal;
-        if (it.tipo === "obj") { var q = OBJETIVAS[it.sala][it.k]; certaVal = String(q.c); certo = b.dataset.o === certaVal; exp = q.exp; }
-        else { var c = CASOS[it.ci]; certaVal = c.t; certo = b.dataset.o === c.t; exp = c.exp; }
-        bts.forEach(function (x) { x.disabled = true; if (x.dataset.o === certaVal) x.classList.add("certa"); });
-        if (!certo) b.classList.add("errada");
-        var pts = 0;
-        if (certo) { S.acertos++; S.seq++; S.melhorSeq = Math.max(S.melhorSeq, S.seq); pts = it.tipo === "caso" ? 15 : 10; if (S.seq >= 3) pts += 5; }
-        else { S.erros++; S.seq = 0; }
-        ganha(pts, b);
-        r.res.push(certo); r.i++; salvar(); desenhaBarra();
-        var extra = "";
-        if (!certo && it.tipo === "caso") { var c2 = CASOS[it.ci]; if (b.dataset.o === c2.alt) extra = '<br><span class="mini">Você escolheu a rival mais forte. Boa intuição: na prova, ela seria a segunda teoria do seu parecer.</span>'; }
-        document.getElementById("fb").innerHTML = '<div class="feedback ' + (certo ? 'ok' : 'no') + '"><b class="v">' + (certo ? (S.seq >= 3 ? 'Certo! Sequência de ' + S.seq + '.' : 'Certo!') : 'Não foi dessa vez.') + '</b>' + esc(exp) + extra + '</div>' +
-          '<div class="acoes"><button class="btn" id="prox">' + (r.i >= r.itens.length ? 'Ver resultado' : 'Próxima') + '</button></div>';
-        var p = document.getElementById("prox"); p.focus(); p.onclick = mostraItem;
-      };
-    });
+    ligaDissertativa(it, x, min);
   }
 
   function rascunhoKey() { var r = S.rodada; return "rasc:" + r.inicio + ":" + r.i; }
-  function ligaDissertativa(it) {
+  function ligaDissertativa(it, x, min) {
     var ta = document.getElementById("txt"), cont = document.getElementById("cont"), bt = document.getElementById("entregar");
     S.rascunhos = S.rascunhos || {};
     ta.value = S.rascunhos[rascunhoKey()] || "";
     function atualiza() {
       var n = palavras(ta.value);
-      cont.textContent = n + " palavra(s)" + (n < MIN_DISS ? " · faltam " + (MIN_DISS - n) + " para entregar" : " · pronto para entregar");
-      cont.className = "contador" + (n >= MIN_DISS ? " ok" : "");
-      bt.disabled = n < MIN_DISS;
+      cont.textContent = n + " palavra(s)" + (n < min ? " · faltam " + (min - n) + " para entregar" : " · pronto para entregar");
+      cont.className = "contador" + (n >= min ? " ok" : "");
+      bt.disabled = n < min;
     }
     var tmr;
     ta.addEventListener("input", function () { atualiza(); clearTimeout(tmr); tmr = setTimeout(function () { S.rascunhos[rascunhoKey()] = ta.value; salvar(); }, 500); });
     atualiza();
     bt.onclick = function () {
-      var dq = DISSERTATIVAS[it.sala][it.d];
-      var reg = { id: Date.now().toString(36), tipo: "dissertativa", sala: it.sala, pergunta: dq.q, texto: ta.value.trim(), data: agora(), enviada: false };
+      var r = S.rodada;
+      var perg = (x.caso ? "Caso: " + x.caso.txt + (x.caso.fonte ? " (" + x.caso.fonte + ")" : " (situação hipotética)") + " Pergunta: " : "") + x.q;
+      var reg = { id: Date.now().toString(36), tipo: it.tipo === "longa" ? "dissertativa" : "curta", sala: it.sala, pergunta: perg, texto: ta.value.trim(), data: agora(), enviada: false };
       S.respostas.push(reg); delete S.rascunhos[rascunhoKey()];
-      ganha(30, bt);
+      ganha(it.tipo === "longa" ? 30 : 15, bt);
+      var s = sala(it.sala); s.entregues = (s.entregues || 0) + 1; s.ultima = agora();
+      if (!s.concluida && s.entregues >= 2) { s.concluida = true; ganha(50); r.fechou = r.fechou || []; r.fechou.push(it.sala); }
       enviaForm(reg);
-      S.rodada.res.push(null); S.rodada.i++; salvar(); desenhaBarra();
-      autoavaliacao(dq.g, reg, function () { mostraItem(); });
+      r.res.push(true); r.i++; salvar(); desenhaBarra();
+      autoavaliacao(x.g, reg, function () { mostraItem(); }, false, porId[it.sala]);
     };
     document.getElementById("pular").onclick = function () {
-      confirma("Pular a dissertativa? Ela é o treino mais parecido com a prova, e sem ela a mesa não fecha.", function () {
+      confirma("Pular esta questão? Ela não conta para fechar a mesa da teoria.", function () {
         delete S.rascunhos[rascunhoKey()];
         S.rodada.res.push(false); S.rodada.i++; salvar(); mostraItem();
       });
     };
   }
 
-  function autoavaliacao(guia, reg, depois, regua) {
+  function autoavaliacao(guia, reg, depois, regua, teoria) {
     topo();
     app.innerHTML = '<div class="cartao"><div class="carimbao">ENTREGUE</div><div class="tipo">Confira sua resposta</div>' +
+      (teoria ? '<p><b>Esta questão era da mesa ' + teoria.n + ': <span style="color:' + teoria.cor + '">' + esc(teoria.nome) + '</span>.</b></p>' : '') +
       '<p>' + (CONFIG.envio.acao ? 'Sua resposta foi enviada ao professor.' : 'Sua resposta foi guardada. Mande para o professor pela tela "Minhas respostas".') + ' Agora compare com o que uma boa resposta costuma ter e marque o que você fez:</p>' +
       (regua ? '<div class="regua"><div><b>Precisão conceitual</b>Usou cada teoria com seus conceitos certos?</div><div><b>Evidência do caso</b>Citou elementos concretos do caso?</div><div><b>Juízo comparativo</b>Disse qual explica melhor, e por quê?</div></div>' : '') +
       '<div class="checklist">' + guia.map(function (g, i) { return '<label><input type="checkbox" data-i="' + i + '"><span>' + esc(g) + '</span></label>'; }).join("") + '</div>' +
@@ -370,35 +359,21 @@
   /* ---------------- fim de rodada ---------------- */
   function fimRodada() {
     var r = S.rodada; desenhaBarra(); topo();
-    var obj = r.res.filter(function (x) { return x === true || x === false; });
-    var certos = r.res.filter(function (x) { return x === true; }).length;
-    var escolhas = r.itens.filter(function (it) { return it.tipo !== "diss"; }).length;
-    var pct = escolhas ? Math.round(certos / escolhas * 100) : 0;
-    var html = '<div class="placar">';
-    if (r.modo === "sala") {
-      var t = porId[r.sala], s = sala(r.sala);
-      var entregou = r.res[r.res.length - 1] === null;
-      s.rodadas++; s.melhor = Math.max(s.melhor, pct); s.ultima = agora();
-      var fechou = !s.concluida && pct >= 50 && entregou;
-      if (pct >= 50 && entregou) s.concluida = true;
-      if (fechou) ganha(50);
-      html += '<div class="tipo" style="--c:' + t.cor + '">' + esc(t.nome) + '</div><div class="grande">' + certos + '/' + escolhas + '</div><div class="mini">acertos nas questões de escolha · dissertativa ' + (entregou ? 'entregue' : 'não entregue') + '</div>' +
-        (s.concluida ? '<div class="carimbao">' + (fechou ? 'MESA FECHADA' : 'FECHADA') + '</div>' : '<div class="carimbao verm">VOLTA PRA PAUTA</div><p>Para fechar a mesa: pelo menos metade das questões de escolha certas e a dissertativa entregue.</p>') +
-        (fechou ? '<p>Crachá <span class="cracha" style="--c:' + t.cor + '">' + t.simbolo + ' ' + esc(t.curto) + '</span> conquistado. +50 XP</p>' : '') +
-        '<p class="mini" style="max-width:640px;margin:10px auto"><b>Para a prova, lembre:</b> ' + esc(t.armadilha) + '</p>';
-    } else {
-      S.plantao.rodadas++; S.plantao.melhor = Math.max(S.plantao.melhor, certos);
-      html += '<div class="tipo" style="--c:var(--ouro)">Plantão</div><div class="grande">' + certos + '/' + escolhas + '</div>' +
-        (certos === escolhas ? '<div class="carimbao">PLANTÃO PERFEITO</div>' : (pct >= 60 ? '<div class="carimbao">BOM PLANTÃO</div>' : '<div class="carimbao verm">REVISE AS PAUTAS</div>')) +
-        '<p class="mini">Cada plantão sorteia outros casos. Errou para a teoria rival? Na prova, ela é justamente a segunda teoria do parecer.</p>';
-    }
-    html += '</div><div class="acoes" style="justify-content:center"><button class="btn verm" id="denovo">Jogar de novo (novas questões)</button><button class="btn sec" id="red">Voltar à redação</button></div>';
-    var modo = r.modo, id = r.sala;
+    var entregues = r.res.filter(function (x) { return x === true; }).length;
+    S.mistas = (S.mistas || 0) + 1;
+    var html = '<div class="placar"><div class="tipo" style="--c:var(--vermelho)">Rodada mista</div><div class="grande">' + entregues + '/' + r.itens.length + '</div><div class="mini">respostas entregues</div>' +
+      '<ul class="lista" style="text-align:left;max-width:640px;margin:14px auto">';
+    r.itens.forEach(function (it, i) { var t = porId[it.sala]; html += '<li><b style="color:' + t.cor + '">' + esc(t.nome) + '</b> · ' + (it.tipo === "longa" ? "longa" : "curta") + ' · ' + (r.res[i] ? "entregue" : "pulada") + '</li>'; });
+    html += '</ul>';
+    (r.fechou || []).forEach(function (tid) { var t = porId[tid]; html += '<div class="carimbao">MESA FECHADA</div><p>Crachá <span class="cracha" style="--c:' + t.cor + '">' + t.simbolo + ' ' + esc(t.curto) + '</span> conquistado. +50 XP</p>'; });
+    var c = concluidas();
+    html += '<p class="mini" style="max-width:640px;margin:10px auto">Uma mesa fecha quando você entrega duas respostas daquela teoria. ' + (c >= 8 ? 'As oito estão fechadas: o Fechamento está aberto.' : 'Faltam ' + (8 - c) + ' mesa(s) para abrir o Fechamento.') + '</p>';
+    html += '</div><div class="acoes" style="justify-content:center"><button class="btn verm" id="denovo">Nova rodada (novas questões)</button><button class="btn sec" id="red">Voltar à redação</button></div>';
     S.rodada = null; salvar(); desenhaBarra();
     app.innerHTML = html;
-    document.getElementById("denovo").onclick = function () { if (modo === "sala") novaSala(id); else novaPlantao(); };
+    document.getElementById("denovo").onclick = novaMista;
     document.getElementById("red").onclick = telaRedacao;
-    if (concluidas() === 8 && !S.avisoFech) { S.avisoFech = true; salvar(); setTimeout(function () { toast("As oito mesas estão fechadas: o Fechamento abriu!"); }, 600); }
+    if (c === 8 && !S.avisoFech) { S.avisoFech = true; salvar(); setTimeout(function () { toast("As oito mesas estão fechadas: o Fechamento abriu!"); }, 600); }
   }
 
   /* ---------------- fechamento (parecer) ---------------- */
@@ -447,16 +422,16 @@
       var c = E.campos, f = new URLSearchParams();
       f.append(c.email, S.email); f.append(c.tipo, reg.tipo); f.append(c.sala, reg.sala === "fechamento" ? "Fechamento" : porId[reg.sala].nome);
       f.append(c.pergunta, reg.pergunta); f.append(c.resposta, reg.texto);
-      f.append(c.dados, JSON.stringify({ v: VERSAO, xp: S.xp, mesas: concluidas(), acertos: S.acertos, erros: S.erros, auto: reg.auto || "", data: reg.data }));
+      f.append(c.dados, JSON.stringify({ v: VERSAO, xp: S.xp, mesas: concluidas(), respostas: S.respostas.length, auto: reg.auto || "", data: reg.data }));
       fetch(E.acao, { method: "POST", mode: "no-cors", body: f }).then(function () { reg.enviada = true; salvar(); desenhaBarra(); }).catch(function () {});
     } catch (e) {}
   }
   function textoCompleto(soPend) {
     var lista = S.respostas.filter(function (r) { return !soPend || !r.enviada; });
     var l = ["O FECHAMENTO · respostas para correção", "Teoria do Jornalismo · PUC-Campinas · 2026/2", "E-mail: " + S.email, "Gerado em: " + dataBR(agora()),
-      "Mesas fechadas: " + concluidas() + "/8 · XP: " + S.xp + " · acertos: " + S.acertos + " · erros: " + S.erros, ""];
+      "Mesas fechadas: " + concluidas() + "/8 · XP: " + S.xp + " · respostas: " + S.respostas.length, ""];
     lista.forEach(function (r, i) {
-      l.push("==== " + (i + 1) + ". " + (r.tipo === "parecer" ? "PARECER" : "DISSERTATIVA") + " · " + (r.sala === "fechamento" ? "Fechamento" : porId[r.sala].nome) + " · " + dataBR(r.data));
+      l.push("==== " + (i + 1) + ". " + rotuloTipo(r.tipo).toUpperCase() + " · " + (r.sala === "fechamento" ? "Fechamento" : porId[r.sala].nome) + " · " + dataBR(r.data));
       l.push("Pergunta: " + r.pergunta); l.push(""); l.push(r.texto); l.push(""); if (r.auto) l.push("(Autoavaliação: " + r.auto + " itens marcados)"); l.push("");
     });
     return l.join("\n");
@@ -471,9 +446,9 @@
     else html += '<div class="aviso"><b>Como enviar:</b> clique em "Baixar arquivo" e mande o arquivo por e-mail para <b>' + esc(CONFIG.emailProfessor) + '</b>. O botão "Abrir e-mail" já prepara a mensagem; se o texto for longo, anexe o arquivo baixado.</div>';
     html += '<div class="acoes"><button class="btn verm" id="baixar"' + (n ? '' : ' disabled') + '>Baixar arquivo</button><button class="btn" id="mail"' + (n ? '' : ' disabled') + '>Abrir e-mail</button><button class="btn sec" id="copiar"' + (n ? '' : ' disabled') + '>Copiar tudo</button></div>';
     html += '<h2 class="secao">Entregues</h2>';
-    if (!n) html += '<p>Nenhuma resposta ainda. Cada mesa termina com uma dissertativa, e o Fechamento pede um parecer.</p>';
+    if (!n) html += '<p>Nenhuma resposta ainda. Cada rodada pede três respostas curtas e uma longa, e o Fechamento pede um parecer.</p>';
     S.respostas.slice().reverse().forEach(function (r) {
-      html += '<div class="resp"><div class="meta">' + (r.tipo === "parecer" ? "Parecer" : "Dissertativa") + ' · ' + esc(r.sala === "fechamento" ? "Fechamento" : porId[r.sala].nome) + ' · ' + dataBR(r.data) + (r.enviada ? '<span class="tag ok">ENVIADA</span>' : '') + '</div><div class="q">' + esc(r.pergunta) + '</div><div class="t">' + esc(r.texto) + '</div></div>';
+      html += '<div class="resp"><div class="meta">' + rotuloTipo(r.tipo) + ' · ' + esc(r.sala === "fechamento" ? "Fechamento" : porId[r.sala].nome) + ' · ' + dataBR(r.data) + (r.enviada ? '<span class="tag ok">ENVIADA</span>' : '') + '</div><div class="q">' + esc(r.pergunta) + '</div><div class="t">' + esc(r.texto) + '</div></div>';
     });
     html += '<div class="acoes"><button class="btn sec" id="volta">Voltar à redação</button></div>';
     app.innerHTML = html;
